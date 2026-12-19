@@ -302,6 +302,18 @@ class MeetingStore:
             ).fetchall()
 
         summary_data = json.loads(row["summary_json"]) if row["summary_json"] else None
+        segments_list = [
+            {
+                "id": s["id"],
+                "seq": s["seq"],
+                "start_seconds": s["start_seconds"],
+                "end_seconds": s["end_seconds"],
+                "timestamp_label": format_timestamp(s["start_seconds"]),
+                "speaker": s["speaker"],
+                "text": s["text"],
+            }
+            for s in seg_rows
+        ]
         return {
             "id": row["id"],
             "title": row["title"],
@@ -313,21 +325,76 @@ class MeetingStore:
             "notes": row["notes"],
             "metadata": json.loads(row["metadata_json"]),
             "summary": summary_data,
-            "segments": [
-                {
-                    "id": s["id"],
-                    "seq": s["seq"],
-                    "start_seconds": s["start_seconds"],
-                    "end_seconds": s["end_seconds"],
-                    "timestamp_label": format_timestamp(s["start_seconds"]),
-                    "speaker": s["speaker"],
-                    "text": s["text"],
-                }
-                for s in seg_rows
-            ],
+            "speaker_stats": self._compute_speaker_stats(segments_list),
+            "segments": segments_list,
             "action_items": [dict(a) for a in action_rows],
             "decisions": [dict(d) for d in decision_rows],
         }
+
+    @staticmethod
+    def _compute_speaker_stats(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Calculate per-speaker talk time, turn count, word count, and share percentage."""
+        stats: dict[str, dict[str, Any]] = {}
+        for seg in segments:
+            speaker = str(seg.get("speaker") or "Unknown")
+            start = float(seg.get("start_seconds") or 0.0)
+            end = float(seg.get("end_seconds") or 0.0)
+            words = len(str(seg.get("text") or "").split())
+            dur = max(0.0, end - start)
+            if dur <= 0.0:
+                # Fallback estimate (~2.5 words/sec) when transcript lacks explicit end timestamps
+                dur = round(words / 2.5, 2)
+            entry = stats.setdefault(
+                speaker,
+                {"speaker": speaker, "talk_seconds": 0.0, "turns": 0, "words": 0},
+            )
+            entry["talk_seconds"] += dur
+            entry["turns"] += 1
+            entry["words"] += words
+
+        total_seconds = sum(v["talk_seconds"] for v in stats.values()) or 1.0
+        ranked = sorted(stats.values(), key=lambda x: (-x["talk_seconds"], x["speaker"]))
+        return [
+            {
+                "speaker": item["speaker"],
+                "talk_seconds": round(item["talk_seconds"], 1),
+                "share_pct": round((item["talk_seconds"] / total_seconds) * 100.0, 1),
+                "turns": item["turns"],
+                "words": item["words"],
+            }
+            for item in ranked
+        ]
+
+    def update_notes(self, meeting_id: int, notes: str) -> dict[str, Any] | None:
+        """Update manual scratchpad notes for a meeting and refresh the FTS5 index."""
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+            if row is None:
+                return None
+            self.conn.execute("UPDATE meetings SET notes = ? WHERE id = ?", (notes, meeting_id))
+            seg_rows = self.conn.execute(
+                "SELECT start_seconds, end_seconds, speaker, text FROM segments WHERE meeting_id = ? ORDER BY seq ASC",
+                (meeting_id,),
+            ).fetchall()
+            segments = [
+                TranscriptSegment(
+                    start_seconds=r["start_seconds"],
+                    end_seconds=r["end_seconds"],
+                    speaker=r["speaker"],
+                    text=r["text"],
+                )
+                for r in seg_rows
+            ]
+            summary_dict = json.loads(row["summary_json"]) if row["summary_json"] else None
+            self._rebuild_fts_for_meeting(
+                meeting_id=meeting_id,
+                title=row["title"],
+                segments=segments,
+                notes=notes,
+                summary_dict=summary_dict,
+            )
+            self.conn.commit()
+        return self.get_meeting(meeting_id)
 
     def get_transcript_document(self, meeting_id: int) -> TranscriptDocument | None:
         """Reconstruct a TranscriptDocument from stored segments."""
@@ -536,6 +603,15 @@ class MeetingStore:
                 mark = "x" if item["status"] == "done" else " "
                 due = f" *(due: {item['due_date']})*" if item.get("due_date") else ""
                 lines.append(f"- [{mark}] **{item['owner']}**: {item['task']}{due}")
+            lines.append("")
+
+        if meeting.get("speaker_stats"):
+            lines.extend(["## Speaker Talk-Time Breakdown", ""])
+            for sp in meeting["speaker_stats"]:
+                lines.append(
+                    f"- **{sp['speaker']}**: {sp['share_pct']}% ({format_timestamp(sp['talk_seconds'])}, "
+                    f"{sp['turns']} turns, {sp['words']} words)"
+                )
             lines.append("")
 
         if meeting["notes"].strip():

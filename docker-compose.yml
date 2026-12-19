@@ -1,0 +1,11 @@
+services:
+  notepad:
+    build: .
+    ports:
+      - "8765:8765"
+    volumes:
+      - meeting_data:/data
+    restart: unless-stopped
+
+volumes:
+  meeting_data:

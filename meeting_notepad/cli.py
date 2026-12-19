@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from .demo import seed_demo_meetings
+from .mcp_server import MeetingMCPServer
 from .server import create_fastapi_app, run_server
 from .storage import MeetingStore
 from .summarizer import summarize_meeting
@@ -97,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_db_argument(export_p)
 
     # serve
-    serve_p = subparsers.add_parser("serve", help="Start the local REST API server.")
+    serve_p = subparsers.add_parser("serve", help="Start the local REST API + built-in Web Studio server.")
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     serve_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     serve_p.add_argument(
@@ -106,7 +108,29 @@ def build_parser() -> argparse.ArgumentParser:
         default="stdlib",
         help="HTTP server backend (default: stdlib)",
     )
+    serve_p.add_argument(
+        "--seed-demo",
+        action="store_true",
+        help="Seed sample meetings if the database is empty before serving",
+    )
     _add_db_argument(serve_p)
+
+    # demo
+    demo_p = subparsers.add_parser(
+        "demo",
+        help="Seed sample meetings and launch the built-in local Web Studio in 1 command.",
+    )
+    demo_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    demo_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
+    demo_p.add_argument("--seed-only", action="store_true", help="Seed demo meetings and exit without starting server")
+    _add_db_argument(demo_p)
+
+    # mcp
+    mcp_p = subparsers.add_parser(
+        "mcp",
+        help="Run the JSON-RPC 2.0 stdio MCP server for Claude Desktop, Cursor, or Antigravity.",
+    )
+    _add_db_argument(mcp_p)
 
     return parser
 
@@ -229,6 +253,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "serve":
+        if getattr(args, "seed_demo", False):
+            with MeetingStore(db_path) as store:
+                seed_demo_meetings(store)
         if args.backend == "fastapi":
             try:
                 import uvicorn
@@ -242,6 +269,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             uvicorn.run(app, host=args.host, port=args.port)
             return 0
         run_server(db_path=db_path, host=args.host, port=args.port)
+        return 0
+
+    if args.command == "demo":
+        with MeetingStore(db_path) as store:
+            created = seed_demo_meetings(store)
+        if created:
+            print(f"Seeded {len(created)} demo meetings into {Path(db_path).resolve()}")
+        else:
+            print(f"Database already has meetings at {Path(db_path).resolve()}")
+        if args.seed_only:
+            return 0
+        print(f"Open Local Meeting Studio at http://{args.host}:{args.port}/")
+        run_server(db_path=db_path, host=args.host, port=args.port)
+        return 0
+
+    if args.command == "mcp":
+        with MeetingStore(db_path) as store:
+            MeetingMCPServer(store).serve_stdio()
         return 0
 
     return 1

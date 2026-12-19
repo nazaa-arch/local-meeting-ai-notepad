@@ -9,9 +9,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .demo import seed_demo_meetings
 from .storage import MeetingStore
 from .summarizer import summarize_meeting
 from .transcriber import parse_transcript
+from .ui_html import STUDIO_HTML
 
 _MEETING_ID_RE = re.compile(r"^/api/meetings/(\d+)$")
 _MEETING_SUMMARIZE_RE = re.compile(r"^/api/meetings/(\d+)/summarize$")
@@ -82,11 +84,21 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
         query = parse_qs(parsed.query)
 
+        if path == "/":
+            self._send_text(HTTPStatus.OK, STUDIO_HTML, content_type="text/html; charset=utf-8")
+            return
+
         if path == "/health":
             self._send_json(
                 HTTPStatus.OK,
                 {"status": "ok", "fts5": self.store.fts5_enabled()},
             )
+            return
+
+        if path == "/api/demo/seed":
+            force = bool(payload.get("force", False))
+            created_ids = seed_demo_meetings(self.store, force=force)
+            self._send_json(HTTPStatus.OK, {"created_ids": created_ids, "count": len(created_ids)})
             return
 
         if path == "/api/meetings":
@@ -145,6 +157,12 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
             payload = self._read_json_body()
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid JSON body: {exc}"})
+            return
+
+        if path == "/api/demo/seed":
+            force = bool(payload.get("force", False))
+            created_ids = seed_demo_meetings(self.store, force=force)
+            self._send_json(HTTPStatus.OK, {"created_ids": created_ids, "count": len(created_ids)})
             return
 
         if path == "/api/meetings":
@@ -206,15 +224,27 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
     def do_PATCH(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
-        match = _ACTION_ITEM_RE.match(path)
-        if not match:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route not found: {path}"})
-            return
 
         try:
             payload = self._read_json_body()
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid JSON body: {exc}"})
+            return
+
+        meeting_match = _MEETING_ID_RE.match(path)
+        if meeting_match:
+            meeting_id = int(meeting_match.group(1))
+            notes = str(payload.get("notes") or "")
+            updated = self.store.update_notes(meeting_id, notes)
+            if updated is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Meeting {meeting_id} not found."})
+                return
+            self._send_json(HTTPStatus.OK, updated)
+            return
+
+        match = _ACTION_ITEM_RE.match(path)
+        if not match:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route not found: {path}"})
             return
 
         item_id = int(match.group(1))
