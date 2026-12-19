@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:04.000 --> 00:00:11.500
+<v Rina>Good morning everyone. Let's review the Q3 privacy-first desktop release and our local transcription pipeline.</v>
+
+00:00:12.000 --> 00:00:21.200
+<v Adi>Our faster-whisper CLI benchmarks show 4x real-time transcription on CPU with the base model, keeping all audio strictly on-device.</v>
+
+00:00:22.000 --> 00:00:31.500
+<v Rina>Great. We decided to ship SQLite FTS5 as the default search engine so users get instant keyword search offline without running a vector database.</v>
+
+00:00:32.000 --> 00:00:41.000
+<v Maya>Agreed. Also, users asked for a bot-free workflow—no calendar bots joining Zoom or Meet calls, just local system audio or VTT import.</v>
+
+00:00:42.000 --> 00:00:52.000
+<v Adi>ACTION: Adi will benchmark quantized medium models and publish the latency table by Friday.</v>
+
+00:00:53.000 --> 00:01:02.000
+<v Rina>ACTION: Rina will finalize the BYOK Gemini and OpenAI key prompt documentation by 2026-09-25.</v>
+
+00:01:03.000 --> 00:01:10.000
+<v Maya>We approved the Markdown export template for Obsidian and Notion users. Let's wrap up!</v>

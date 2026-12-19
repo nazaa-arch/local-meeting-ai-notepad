@@ -1,0 +1,7 @@
+# Weekly Architecture Sync - Local Meeting AI Notepad
+
+[00:00:10] Naza: Let's keep the core Python package completely free of heavy runtime dependencies so anyone can run it locally.
+[00:00:28] Sara: Decided to keep BYOK API keys strictly optional; offline extractive summarization must work out of the box.
+[00:00:45] Naza: ACTION: Naza will wire the Next.js notepad UI to the local REST endpoints by Thursday.
+[00:01:05] Sara: TODO: Sara will add FTS5 snippet highlighting tests before next week.
+[00:01:22] Naza: We agreed to store transcripts, decisions, and action items in a single SQLite database file for easy backup.
