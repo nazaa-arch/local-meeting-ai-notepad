@@ -1,5 +1,7 @@
 # Local-First Private Meeting AI Notepad (`anarlog`-lite)
 
+[![CI](https://github.com/nazaa-arch/local-meeting-ai-notepad/actions/workflows/ci.yml/badge.svg)](https://github.com/nazaa-arch/local-meeting-ai-notepad/actions/workflows/ci.yml) ![Update](https://img.shields.io/badge/label-update%20%7C%202026--12--19-2ea44f) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+
 A bot-free, privacy-first local meeting notepad with local transcript ingestion (WebVTT, SRT, JSON, plain text, or local Whisper CLI), instant offline **SQLite FTS5** full-text search, deterministic **local extractive summarization**, optional **BYOK (OpenAI / Gemini)** summarization, Markdown export, and a **Next.js App Router** companion UI.
 
 > **Zero external Python runtime dependencies** for the core package (`meeting_notepad/`). Everything in the CLI, transcript parser, SQLite FTS5 store, local summarizer, BYOK HTTP client, and REST API server runs on the Python 3.10+ standard library.
