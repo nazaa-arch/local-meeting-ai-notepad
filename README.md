@@ -164,3 +164,11 @@ python -m unittest discover -s tests -v
 ## License
 
 MIT License — Copyright (c) 2026 Muhammad Naza Firmansyah. See [LICENSE](LICENSE).
+
+
+---
+
+## Production Case Study
+
+Architecture & SQLite FTS5 indexing pattern battle-tested in production inside an Indonesian live-commerce & digital marketing agency's studio monitoring platform:
+- Powers a private, role-restricted daily transcript archive (`.txt` segments stored in SQLite FTS5) with multi-day full-text search and automated daily performance digests (word count, session span, selling-script score, and CTA/promo/brand mention counts).
