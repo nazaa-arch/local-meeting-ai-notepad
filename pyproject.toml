@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-meeting-ai-notepad"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local-first, bot-free private meeting AI notepad with local transcription, SQLite FTS5 search, and BYOK summarization."
 readme = "README.md"
 license = { text = "MIT" }
@@ -25,6 +25,7 @@ whisper = [
 ]
 dev = [
     "pytest>=8.0.0",
+    "ruff>=0.6.0",
 ]
 
 [project.scripts]

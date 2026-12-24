@@ -1,0 +1,15 @@
+1
+00:00:01,000 --> 00:00:05,500
+Maya: Good morning team, let us review the checkout latency metrics from yesterday.
+
+2
+00:00:06,000 --> 00:00:12,000
+Leo: We saw a small latency spike during peak traffic, which is our main blocker before release.
+
+3
+00:00:12,500 --> 00:00:18,000
+Maya: Agreed, we decided to enable SQLite WAL mode and optimize the FTS5 index query path.
+
+4
+00:00:18,500 --> 00:00:24,000
+Rina: ACTION: Rina will follow up with enterprise beta users and send proposal updates by Monday.

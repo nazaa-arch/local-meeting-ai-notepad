@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .demo import seed_demo_meetings
+from .digest import generate_daily_digest, render_digest_markdown
 from .storage import MeetingStore
 from .summarizer import summarize_meeting
 from .transcriber import parse_transcript
@@ -24,7 +25,7 @@ _ACTION_ITEM_RE = re.compile(r"^/api/action-items/(\d+)$")
 class MeetingAPIHandler(BaseHTTPRequestHandler):
     """Zero-dependency HTTP request handler backed by MeetingStore."""
 
-    server_version = "MeetingNotepadHTTP/0.1"
+    server_version = "MeetingNotepadHTTP/0.3"
 
     @property
     def store(self) -> MeetingStore:
@@ -91,35 +92,85 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
         if path == "/health":
             self._send_json(
                 HTTPStatus.OK,
-                {"status": "ok", "fts5": self.store.fts5_enabled()},
+                {"status": "ok", "version": "0.3.0", "fts5": self.store.fts5_enabled()},
             )
-            return
-
-        if path == "/api/demo/seed":
-            force = bool(payload.get("force", False))
-            created_ids = seed_demo_meetings(self.store, force=force)
-            self._send_json(HTTPStatus.OK, {"created_ids": created_ids, "count": len(created_ids)})
             return
 
         if path == "/api/meetings":
             limit = int(query.get("limit", ["50"])[0])
             offset = int(query.get("offset", ["0"])[0])
-            self._send_json(HTTPStatus.OK, {"meetings": self.store.list_meetings(limit=limit, offset=offset)})
+            date_from = query.get("date_from", [None])[0]
+            date_to = query.get("date_to", [None])[0]
+            session_type = query.get("session_type", [None])[0]
+            tag = query.get("tag", [None])[0]
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "meetings": self.store.list_meetings(
+                        limit=limit,
+                        offset=offset,
+                        date_from=date_from,
+                        date_to=date_to,
+                        session_type=session_type,
+                        tag=tag,
+                    )
+                },
+            )
             return
 
         if path == "/api/search":
             q = query.get("q", [""])[0]
             limit = int(query.get("limit", ["20"])[0])
-            self._send_json(HTTPStatus.OK, {"query": q, "results": self.store.search(q, limit=limit)})
+            offset = int(query.get("offset", ["0"])[0])
+            page = self.store.search_paginated(
+                query=q,
+                limit=limit,
+                offset=offset,
+                date_from=query.get("date_from", [None])[0],
+                date_to=query.get("date_to", [None])[0],
+                speaker=query.get("speaker", [None])[0],
+                tag=query.get("tag", [None])[0],
+                session_type=query.get("session_type", [None])[0],
+                chunk_type=query.get("chunk_type", [None])[0],
+            )
+            self._send_json(HTTPStatus.OK, page)
+            return
+
+        if path == "/api/digest":
+            keywords_raw = query.get("keywords", [""])[0]
+            keywords = [k.strip() for k in keywords_raw.split(",") if k.strip()] if keywords_raw else None
+            digest = generate_daily_digest(
+                self.store,
+                date=query.get("date", [None])[0],
+                date_from=query.get("date_from", [None])[0],
+                date_to=query.get("date_to", [None])[0],
+                session_type=query.get("session_type", [None])[0],
+                tag=query.get("tag", [None])[0],
+                track_keywords=keywords,
+            )
+            fmt = query.get("format", ["json"])[0].lower()
+            if fmt in {"markdown", "md"}:
+                self._send_text(HTTPStatus.OK, render_digest_markdown(digest))
+            else:
+                self._send_json(HTTPStatus.OK, digest.to_dict())
             return
 
         if path == "/api/action-items":
             meeting_id_raw = query.get("meeting_id", [None])[0]
             meeting_id = int(meeting_id_raw) if meeting_id_raw is not None else None
             status = query.get("status", [None])[0]
+            date_from = query.get("date_from", [None])[0]
+            date_to = query.get("date_to", [None])[0]
             self._send_json(
                 HTTPStatus.OK,
-                {"action_items": self.store.list_action_items(meeting_id=meeting_id, status=status)},
+                {
+                    "action_items": self.store.list_action_items(
+                        meeting_id=meeting_id,
+                        status=status,
+                        date_from=date_from,
+                        date_to=date_to,
+                    )
+                },
             )
             return
 
@@ -136,15 +187,22 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
         export_match = _MEETING_EXPORT_RE.match(path)
         if export_match:
             meeting_id = int(export_match.group(1))
+            fmt = query.get("format", ["markdown"])[0].lower()
             try:
-                md = self.store.export_markdown(meeting_id)
+                content = self.store.export_transcript(meeting_id, fmt=fmt)
             except KeyError:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Meeting {meeting_id} not found."})
                 return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
             if query.get("raw", ["0"])[0] in {"1", "true"}:
-                self._send_text(HTTPStatus.OK, md)
+                ctype = "text/markdown; charset=utf-8" if fmt in {"markdown", "md"} else "text/plain; charset=utf-8"
+                self._send_text(HTTPStatus.OK, content, content_type=ctype)
+            elif fmt in {"markdown", "md"}:
+                self._send_json(HTTPStatus.OK, {"meeting_id": meeting_id, "format": "markdown", "markdown": content})
             else:
-                self._send_json(HTTPStatus.OK, {"meeting_id": meeting_id, "markdown": md})
+                self._send_json(HTTPStatus.OK, {"meeting_id": meeting_id, "format": fmt, "content": content})
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Route not found: {path}"})
@@ -165,6 +223,11 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"created_ids": created_ids, "count": len(created_ids)})
             return
 
+        if path == "/api/reindex":
+            stats = self.store.rebuild_fts_index()
+            self._send_json(HTTPStatus.OK, stats)
+            return
+
         if path == "/api/meetings":
             content = str(payload.get("content") or "").strip()
             if not content:
@@ -174,6 +237,10 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
             fmt = payload.get("format")
             notes = str(payload.get("notes") or "")
             source_file = payload.get("source_file")
+            session_date = payload.get("session_date")
+            session_type = str(payload.get("session_type") or "meeting")
+            tags = payload.get("tags") if isinstance(payload.get("tags"), list) else None
+            created_at = payload.get("created_at")
 
             try:
                 doc = parse_transcript(content, fmt=fmt, source_path=source_file)
@@ -188,7 +255,16 @@ class MeetingAPIHandler(BaseHTTPRequestHandler):
                         api_key=payload.get("api_key"),
                         base_url=payload.get("base_url"),
                     )
-                meeting_id = self.store.create_meeting(title=title, document=doc, notes=notes, summary=summary)
+                meeting_id = self.store.create_meeting(
+                    title=title,
+                    document=doc,
+                    notes=notes,
+                    summary=summary,
+                    created_at=created_at,
+                    session_date=session_date,
+                    session_type=session_type,
+                    tags=tags,
+                )
                 record = self.store.get_meeting(meeting_id)
                 self._send_json(HTTPStatus.CREATED, record)
             except (ValueError, RuntimeError) as exc:
@@ -335,6 +411,9 @@ def get_fastapi_router(store: MeetingStore) -> Any:
         content: str
         format: str | None = None
         notes: str = ""
+        session_date: str | None = None
+        session_type: str = "meeting"
+        tags: list[str] | None = None
         auto_summarize: bool = True
         provider: str = "local"
         model: str | None = None
@@ -352,11 +431,27 @@ def get_fastapi_router(store: MeetingStore) -> Any:
 
     @router.get("/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "fts5": store.fts5_enabled()}
+        return {"status": "ok", "version": "0.3.0", "fts5": store.fts5_enabled()}
 
     @router.get("/api/meetings")
-    def list_meetings(limit: int = 50, offset: int = 0) -> dict[str, Any]:
-        return {"meetings": store.list_meetings(limit=limit, offset=offset)}
+    def list_meetings(
+        limit: int = 50,
+        offset: int = 0,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        session_type: str | None = None,
+        tag: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "meetings": store.list_meetings(
+                limit=limit,
+                offset=offset,
+                date_from=date_from,
+                date_to=date_to,
+                session_type=session_type,
+                tag=tag,
+            )
+        }
 
     @router.post("/api/meetings", status_code=201)
     def create_meeting(body: CreateMeetingRequest) -> dict[str, Any]:
@@ -374,7 +469,15 @@ def get_fastapi_router(store: MeetingStore) -> Any:
             if body.auto_summarize
             else None
         )
-        meeting_id = store.create_meeting(title=body.title, document=doc, notes=body.notes, summary=summary)
+        meeting_id = store.create_meeting(
+            title=body.title,
+            document=doc,
+            notes=body.notes,
+            summary=summary,
+            session_date=body.session_date,
+            session_type=body.session_type,
+            tags=body.tags,
+        )
         record = store.get_meeting(meeting_id)
         assert record is not None
         return record
@@ -404,11 +507,16 @@ def get_fastapi_router(store: MeetingStore) -> Any:
         return {"meeting_id": meeting_id, "summary": store.save_summary(meeting_id, summary)}
 
     @router.get("/api/meetings/{meeting_id}/export")
-    def export_meeting(meeting_id: int) -> dict[str, Any]:
+    def export_meeting(meeting_id: int, format: str = "markdown") -> dict[str, Any]:
         try:
-            return {"meeting_id": meeting_id, "markdown": store.export_markdown(meeting_id)}
+            content = store.export_transcript(meeting_id, fmt=format)
+            if format.lower() in {"markdown", "md"}:
+                return {"meeting_id": meeting_id, "format": "markdown", "markdown": content}
+            return {"meeting_id": meeting_id, "format": format, "content": content}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Meeting not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.delete("/api/meetings/{meeting_id}")
     def delete_meeting(meeting_id: int) -> dict[str, Any]:
@@ -417,12 +525,69 @@ def get_fastapi_router(store: MeetingStore) -> Any:
         return {"deleted": True, "meeting_id": meeting_id}
 
     @router.get("/api/search")
-    def search(q: str = "", limit: int = 20) -> dict[str, Any]:
-        return {"query": q, "results": store.search(q, limit=limit)}
+    def search(
+        q: str = "",
+        limit: int = 20,
+        offset: int = 0,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        speaker: str | None = None,
+        tag: str | None = None,
+        session_type: str | None = None,
+        chunk_type: str | None = None,
+    ) -> dict[str, Any]:
+        return store.search_paginated(
+            query=q,
+            limit=limit,
+            offset=offset,
+            date_from=date_from,
+            date_to=date_to,
+            speaker=speaker,
+            tag=tag,
+            session_type=session_type,
+            chunk_type=chunk_type,
+        )
+
+    @router.get("/api/digest")
+    def daily_digest(
+        date: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        session_type: str | None = None,
+        tag: str | None = None,
+        keywords: str | None = None,
+    ) -> dict[str, Any]:
+        kw_list = [k.strip() for k in keywords.split(",") if k.strip()] if keywords else None
+        digest = generate_daily_digest(
+            store,
+            date=date,
+            date_from=date_from,
+            date_to=date_to,
+            session_type=session_type,
+            tag=tag,
+            track_keywords=kw_list,
+        )
+        return digest.to_dict()
+
+    @router.post("/api/reindex")
+    def reindex() -> dict[str, int]:
+        return store.rebuild_fts_index()
 
     @router.get("/api/action-items")
-    def list_actions(meeting_id: int | None = None, status: str | None = None) -> dict[str, Any]:
-        return {"action_items": store.list_action_items(meeting_id=meeting_id, status=status)}
+    def list_actions(
+        meeting_id: int | None = None,
+        status: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "action_items": store.list_action_items(
+                meeting_id=meeting_id,
+                status=status,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        }
 
     @router.patch("/api/action-items/{item_id}")
     def patch_action(item_id: int, body: ActionItemPatch) -> dict[str, Any]:
@@ -442,7 +607,7 @@ def create_fastapi_app(db_path: str = "meeting_notepad.db") -> Any:
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
 
-    app = FastAPI(title="Local Meeting AI Notepad API", version="0.1.0")
+    app = FastAPI(title="Local Meeting AI Notepad API", version="0.3.0")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

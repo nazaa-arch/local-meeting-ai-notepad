@@ -57,7 +57,13 @@ class TestFlagshipFeatures(unittest.TestCase):
             tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
             self.assertEqual(
                 tool_names,
-                {"list_meetings", "search_meetings", "get_meeting_summary", "list_open_action_items"},
+                {
+                    "list_meetings",
+                    "search_meetings",
+                    "get_meeting_summary",
+                    "list_open_action_items",
+                    "generate_daily_digest",
+                },
             )
 
             search_resp = mcp.handle_request(

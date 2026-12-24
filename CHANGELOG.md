@@ -2,6 +2,26 @@
 
 All notable changes to **local-meeting-ai-notepad** are documented in this file.
 
+## [0.3.0] - 2026-12-24 (`update`)
+
+### Added
+- **Multi-Day Cross-Session SQLite FTS5 Search (`BM25` + Phrase/Prefix + Filters + Pagination):**
+  - Exact quoted phrase search (`"checkout latency"`), prefix matching (`optim*`), and boolean `OR` support in `_sanitize_fts_query`.
+  - Indexed filtering by `date_from`, `date_to`, `speaker`, `tag`, `session_type`, and `chunk_type` with weighted `bm25()` ranking, highlighted snippets, segment timestamps, and fast paginated `search_paginated()` responses (`total`, `has_more`, `query_ms`).
+  - Automatic zero-downtime schema migration for pre-0.3.0 SQLite databases (`session_date`, `session_type`, `tags_json`, `source_hash`, normalized `meeting_tags` table, and upgraded FTS5 virtual table).
+- **Automated Daily Performance & Action-Item Digest Generator (`meeting_notepad/digest.py`):**
+  - Aggregates all sessions on a date or multi-day range into structured **JSON** and **Markdown** executive digests.
+  - Includes recurring topics, deduplicated decisions, action items grouped by owner/status, aggregated speaker talk-time/turn stats, CTA & objection/friction signal frequencies, custom keyword tracking, and multi-day rollups.
+- **Batch Transcript Ingestion (JSONL / SRT / VTT / JSON / TXT) & Multi-Format Export:**
+  - Added newline-delimited JSON (`.jsonl` / `.ndjson`) parser for streaming Whisper/ASR outputs.
+  - Added `ingest_files()` and `ingest_directory()` with SHA-256 content hashing, filename date inference (`YYYY-MM-DD`), incremental skip/update/re-index, and `rebuild_fts_index()`.
+  - Added multi-format transcript export (`markdown`, `srt`, `vtt`, `jsonl`, `json`, `text`).
+- **CLI, REST API, and MCP Upgrades:**
+  - New CLI commands: `ingest-batch`, `digest`, `export`, and `reindex`, plus enhanced `ingest`, `list`, and `search` filters.
+  - New HTTP endpoints: `GET /api/digest`, `POST /api/reindex`, filtered `GET /api/search` & `GET /api/meetings`, and multi-format `GET /api/meetings/{id}/export?format=...`.
+  - New MCP tool `generate_daily_digest` and enhanced `search_meetings` / `list_meetings` with multi-day filters.
+- **Scale Tests & Ruff CI:** Added `tests/test_expert_features.py` (including 1,200-line multi-day FTS5 latency benchmark) and enabled `ruff check` in GitHub Actions CI.
+
 ## [0.2.0] - 2026-12-19 (`update`)
 
 ### Added

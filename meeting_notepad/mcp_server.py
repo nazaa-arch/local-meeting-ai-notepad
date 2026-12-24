@@ -6,6 +6,7 @@ import json
 import sys
 from typing import Any, TextIO
 
+from .digest import generate_daily_digest, render_digest_markdown
 from .storage import MeetingStore
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -13,22 +14,35 @@ PROTOCOL_VERSION = "2024-11-05"
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_meetings",
-        "description": "List stored local meetings ordered newest first.",
+        "description": "List stored local meetings ordered newest first, with optional date/type/tag filters.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                "date_from": {"type": "string", "description": "Optional start date (YYYY-MM-DD)"},
+                "date_to": {"type": "string", "description": "Optional end date (YYYY-MM-DD)"},
+                "session_type": {"type": "string", "description": "Optional session type filter"},
+                "tag": {"type": "string", "description": "Optional tag filter"},
             },
         },
     },
     {
         "name": "search_meetings",
-        "description": "Full-text SQLite FTS5 search across all local meeting transcripts, notes, and summaries.",
+        "description": (
+            "Multi-day cross-session SQLite FTS5 BM25 search across local transcripts, notes, and summaries "
+            "with phrase/prefix matching and date/speaker/tag/session_type filters."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search keywords or phrase"},
+                "query": {"type": "string", "description": "Search keywords, prefix (optim*), or exact phrase"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "date_from": {"type": "string", "description": "Filter sessions on or after YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "Filter sessions on or before YYYY-MM-DD"},
+                "speaker": {"type": "string", "description": "Filter by speaker name"},
+                "tag": {"type": "string", "description": "Filter by session tag"},
+                "session_type": {"type": "string", "description": "Filter by session type"},
             },
             "required": ["query"],
         },
@@ -51,6 +65,29 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "meeting_id": {"type": "integer", "description": "Optional meeting ID filter"},
+            },
+        },
+    },
+    {
+        "name": "generate_daily_digest",
+        "description": (
+            "Aggregate all sessions on a date or date range into an executive performance & action-item digest "
+            "(topics, decisions, action items, CTA/objection frequencies, and speaker stats)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string", "description": "Single date (YYYY-MM-DD)"},
+                "date_from": {"type": "string", "description": "Range start date (YYYY-MM-DD)"},
+                "date_to": {"type": "string", "description": "Range end date (YYYY-MM-DD)"},
+                "session_type": {"type": "string", "description": "Optional session type filter"},
+                "tag": {"type": "string", "description": "Optional tag filter"},
+                "keywords": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional custom keywords to track",
+                },
+                "format": {"type": "string", "enum": ["json", "markdown"], "default": "json"},
             },
         },
     },
@@ -77,7 +114,7 @@ class MeetingMCPServer:
                 req_id,
                 {
                     "protocolVersion": PROTOCOL_VERSION,
-                    "serverInfo": {"name": "local-meeting-ai-notepad", "version": "0.2.0"},
+                    "serverInfo": {"name": "local-meeting-ai-notepad", "version": "0.3.0"},
                     "capabilities": {"tools": {}, "resources": {}},
                 },
             )
@@ -124,13 +161,29 @@ class MeetingMCPServer:
 
         if name == "list_meetings":
             limit = int(args.get("limit", 20))
-            payload: Any = {"meetings": self.store.list_meetings(limit=limit)}
+            payload: Any = {
+                "meetings": self.store.list_meetings(
+                    limit=limit,
+                    date_from=args.get("date_from"),
+                    date_to=args.get("date_to"),
+                    session_type=args.get("session_type"),
+                    tag=args.get("tag"),
+                )
+            }
         elif name == "search_meetings":
             query = str(args.get("query") or "").strip()
             if not query:
                 return self._err(req_id, -32602, "Argument 'query' is required.")
-            limit = int(args.get("limit", 10))
-            payload = {"query": query, "results": self.store.search(query, limit=limit)}
+            payload = self.store.search_paginated(
+                query=query,
+                limit=int(args.get("limit", 10)),
+                offset=int(args.get("offset", 0)),
+                date_from=args.get("date_from"),
+                date_to=args.get("date_to"),
+                speaker=args.get("speaker"),
+                tag=args.get("tag"),
+                session_type=args.get("session_type"),
+            )
         elif name == "get_meeting_summary":
             if "meeting_id" not in args:
                 return self._err(req_id, -32602, "Argument 'meeting_id' is required.")
@@ -141,6 +194,25 @@ class MeetingMCPServer:
         elif name == "list_open_action_items":
             mid = int(args["meeting_id"]) if args.get("meeting_id") is not None else None
             payload = {"action_items": self.store.list_action_items(meeting_id=mid, status="open")}
+        elif name == "generate_daily_digest":
+            digest = generate_daily_digest(
+                self.store,
+                date=args.get("date"),
+                date_from=args.get("date_from"),
+                date_to=args.get("date_to"),
+                session_type=args.get("session_type"),
+                tag=args.get("tag"),
+                track_keywords=args.get("keywords"),
+            )
+            if str(args.get("format") or "json").lower() == "markdown":
+                return self._ok(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": render_digest_markdown(digest)}],
+                        "isError": False,
+                    },
+                )
+            payload = digest.to_dict()
         else:
             return self._err(req_id, -32601, f"Unknown tool: {name}")
 
