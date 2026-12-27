@@ -2,6 +2,11 @@
 
 All notable changes to **local-meeting-ai-notepad** are documented in this file.
 
+## [1.0.0] - 2026-12-27 (`update`)
+
+### Stable Release
+- Promoted to stable `v1.0.0` release.
+
 ## [0.3.0] - 2026-12-24 (`update`)
 
 ### Added
